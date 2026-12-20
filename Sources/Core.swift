@@ -1,0 +1,109 @@
+import Foundation
+import IOKit
+import IOKit.ps
+
+enum Policy {
+  static func target(enabled: Bool, acOnly: Bool, protect: Bool, ac: Bool?, percent: Int?) -> Bool {
+    guard enabled, let ac, let percent, (0...100).contains(percent) else { return false }
+    return (!acOnly || ac) && percent >= (protect ? 20 : 5)
+  }
+  static func action(owned: Bool, disabled: Bool?, wanted: Bool) -> Action {
+    if owned && !wanted { return .restore }
+    guard let disabled else { return .stop }
+    if owned && !disabled { return .stop }
+    if !owned && disabled { return .conflict }
+    return wanted && !owned ? .enable : .keep
+  }
+  enum Action { case restore, stop, conflict, enable, keep }
+}
+
+struct Power {
+  let lid: Bool?, disabled: Bool?, ac: Bool?, percent: Int?
+  init() {
+    let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+    let battery = IOServiceGetMatchingService(
+      kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+    func read(_ service: io_service_t, _ key: String) -> Any? {
+      guard service != 0 else { return nil }
+      return IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?
+        .takeRetainedValue()
+    }
+    lid = read(root, "AppleClamshellState") as? Bool
+    disabled = read(root, "SleepDisabled") as? Bool
+    ac = read(battery, "ExternalConnected") as? Bool
+    percent = read(battery, "CurrentCapacity") as? Int
+    if root != 0 { IOObjectRelease(root) }
+    if battery != 0 { IOObjectRelease(battery) }
+  }
+}
+
+final class Events {
+  let port = IONotificationPortCreate(kIOMainPortDefault)
+  var token: io_object_t = 0
+  let update: () -> Void
+  init(_ update: @escaping () -> Void) { self.update = update }
+  func start() -> Bool {
+    let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+    guard root != 0, let port else { return false }
+    defer { IOObjectRelease(root) }
+    let ref = Unmanaged.passUnretained(self).toOpaque()
+    IONotificationPortSetDispatchQueue(port, .main)
+    guard
+      IOServiceAddInterestNotification(
+        port, root, kIOGeneralInterest,
+        { ptr, _, _, _ in
+          Unmanaged<Events>.fromOpaque(ptr!).takeUnretainedValue().update()
+        }, ref, &token) == KERN_SUCCESS,
+      let ps = IOPSNotificationCreateRunLoopSource(
+        { ptr in
+          Unmanaged<Events>.fromOpaque(ptr!).takeUnretainedValue().update()
+        }, ref)?.takeRetainedValue()
+    else { return false }
+    CFRunLoopAddSource(CFRunLoopGetMain(), ps, .commonModes)
+    return true
+  }
+}
+
+enum Link {
+  static let label = "local.lidflow.guard"
+  static let dir = "/private/var/db/" + label
+  static let plist = "/Library/LaunchDaemons/" + label + ".plist"
+  static let path = dir + "/control"
+  static let marker = dir + "/original-0"
+  static func socketFD(server: Bool) -> Int32 {
+    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard fd >= 0 else { return -1 }
+    var one: Int32 = 1
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, 4)
+    _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+    var address = sockaddr_un()
+    address.sun_family = sa_family_t(AF_UNIX)
+    address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+    withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path.utf8) }
+    let length = socklen_t(address.sun_len)
+    let result = withUnsafePointer(to: &address) { p in
+      p.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        server ? bind(fd, $0, length) : connect(fd, $0, length)
+      }
+    }
+    if result != 0 {
+      close(fd)
+      return -1
+    }
+    return fd
+  }
+  static func send(_ fd: Int32, _ code: UInt8) -> Bool {
+    var c = code
+    return Darwin.send(fd, &c, 1, MSG_DONTWAIT) == 1
+  }
+  static func peer(_ fd: Int32) -> (uid_t, pid_t)? {
+    var uid: uid_t = 0
+    var gid: gid_t = 0
+    var pid: pid_t = 0
+    var size = socklen_t(MemoryLayout<pid_t>.size)
+    guard getpeereid(fd, &uid, &gid) == 0,
+      getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0
+    else { return nil }
+    return (uid, pid)
+  }
+}

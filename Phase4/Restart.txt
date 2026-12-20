@@ -1,0 +1,11 @@
+LidFlow 0.3.0 · 重启后检查
+已确认系统启动会话发生变化。
+SleepDisabled = 0
+电池和接电配置与测试前一致。
+无残留 /private/var/db/local.lidflow.guard
+无残留 /Library/LaunchDaemons/local.lidflow.guard.plist
+无残留 /private/var/run/local.lidflow.ticket
+无运行中的 LidFlow 守护任务。
+应用未启动。
+通过。重启后系统允许休眠，未发现本次会话残留。
+正常重启不等同于突然断电。此检查只读，不修改电源策略。
