@@ -1,57 +1,100 @@
-# LidFlow 0.3.0 · 阶段三
+<p align="center">
+  <img src="Docs/LidFlow.png" width="108" alt="LidFlow">
+</p>
+<h1 align="center">LidFlow</h1>
+<p align="center"><strong>合上 MacBook，熄灭内屏，让后台任务继续运行。</strong></p>
+<p align="center">原生 macOS 菜单栏工具 · Apple Silicon · 无需外接显示器</p>
+<p align="center">
+  <strong>简体中文</strong> · <a href="README.en.md">English</a>
+</p>
+<p align="center">
+  <a href="https://github.com/Eggfin/LidFlow/releases/download/v0.3.0/LidFlow-0.3.0-arm64.zip"><strong>下载 v0.3.0（ARM64）</strong></a>　·　
+  <a href="https://github.com/Eggfin/LidFlow/releases/tag/v0.3.0">发布说明</a>　·　
+  <a href="Phase4/Report.md">真机测试</a>
+</p>
 
-面向个人 Apple Silicon Mac 的中文菜单栏工具。已在 Apple Silicon、macOS 27.3 上构建。使用 SwiftUI、AppKit、ServiceManagement、IOKit 和系统 pmset。应用与守护进程只使用本机 Unix 域套接字通信，不访问网络、不上传数据、不集成广告或遥测。
+下载还没结束，终端里的脚本还在跑，或者你想从 iPhone 访问 Mac 上的 SMB 共享？在菜单栏切换到后台模式，等状态显示「后台运行已就绪」再合盖。任务结束后，点「正常合盖休眠」即可恢复系统策略。
 
-[下载 v0.3.0](https://github.com/Eggfin/LidFlow/releases/tag/v0.3.0) · [真机测试](Phase4/Report.md) · [重启验证](Phase4/Restart.txt)
+| 正常合盖休眠 · 浅色 | 后台运行已就绪 · 深色预览 |
+| :---: | :---: |
+| <img src="Docs/LidFlow-Light.png" width="328" alt="正常模式菜单，仅接电和低电量保护已开启"> | <img src="Docs/LidFlow-Dark.png" width="328" alt="后台模式菜单，月亮图标表示已启用禁睡"> |
 
-| 正常模式 · 浅色 | 后台运行 · 深色预览 |
-|---|---|
-| ![浅色菜单](Docs/LidFlow-Light.png) | ![深色菜单](Docs/LidFlow-Dark.png) |
+## 功能一览
 
-## 使用
+- **合盖自动熄屏**　通过 IOKit 监听开合事件，调用系统显示器睡眠命令。开盖后由 macOS 恢复显示。无需调低亮度或覆盖黑色窗口。
+- **按电源切换**　默认仅接电时生效，拔电后恢复正常睡眠。需要使用电池时，可关闭「仅接入电源时生效」。
+- **每次启动都从正常模式开始**　可选登录时自动启动。保护选项会保留，后台模式需要手动开启。
+- **本地运行**　SwiftUI 和 AppKit 原生界面，常驻菜单栏，隐藏 Dock 图标。应用与守护进程仅在本机通信，无联网请求、遥测或广告。
 
-1. 解压 Release 中的应用压缩包或运行下方构建脚本，双击 LidFlow.app，点击菜单栏中的笔记本图标。已运行时直接点图标。应用不显示 Dock 图标。建议先退出再移到「应用程序」后开启登录项，避免注册临时路径。登录时不会自动禁用睡眠。
-2. 默认正常合盖、仅接电、20% 保护。选择「合盖熄屏并继续运行」后，在系统弹窗中授权，等菜单显示「后台运行已就绪」再合盖。每次启动后的首次启用需要授权，正常模式启动无需授权。菜单栏的月亮表示本应用已启用禁睡。要在电池上使用，请关闭「仅接入电源时生效」。
-3. 后台模式也会阻止开盖状态下的系统自动睡眠。只在通风环境使用，装包前切回正常。不要同时使用其他修改全局禁睡的工具。只支持单个内置屏幕。若接入外屏或电源信息异常，应用会请求恢复。
-4. 低于 20% 时默认恢复系统睡眠。关闭保护时仍保留 5% 底线。切回正常模式会恢复本次修改，守护进程保持待命至退出。设置保留在本机，后台运行选择不跨启动保留。
-5. 登录项由 SMAppService 管理，macOS 可能要求在系统设置的登录项中批准。当前构建使用本地临时签名，没有开发者公证。重新构建或移动后可能需要重新注册。
+## 下载与安装
+
+适用于 **Apple Silicon MacBook**，仅支持单个内置显示器。构建目标为 macOS 13 及以上，真机验证环境为 macOS 27.3。当前应用界面为简体中文。
+
+1. [下载 LidFlow-0.3.0-arm64.zip](https://github.com/Eggfin/LidFlow/releases/download/v0.3.0/LidFlow-0.3.0-arm64.zip)，解压后将 `LidFlow.app` 拖入「应用程序」。
+2. 打开应用，点击菜单栏的笔记本图标。若要登录时自动启动，请在移入「应用程序」后开启该选项。
+3. 接上电源，选择「合盖熄屏并继续运行」。每次启动后首次启用需要管理员授权。**看到月亮图标和「后台运行已就绪」再合盖。**
+
+发布包采用本地临时签名，未经 Apple 公证。macOS 可能阻止首次打开。也可以[从源码构建](#从源码构建)，无需关闭 SIP 或配置免密码 sudo。
+
+<details>
+<summary>校验下载文件的 SHA-256</summary>
+
+将 [SHA256SUMS.txt](https://github.com/Eggfin/LidFlow/releases/download/v0.3.0/SHA256SUMS.txt) 与 ZIP 放在同一目录，在该目录运行以下命令。确认文件名后显示 `OK` 再解压。
+
+```sh
+shasum -a 256 -c SHA256SUMS.txt
+```
+</details>
+
+## 安全机制
+
+> [!WARNING]
+> 后台模式也会阻止开盖时的系统自动睡眠。请保持通风，装包前切回正常模式。避免同时运行其他修改全局睡眠策略的工具。
+
+| 场景 | LidFlow 的处理 |
+| --- | --- |
+| 已有其他工具禁用系统睡眠 | 保留已有设置，拒绝接管。确认原值为 `0` 并写入恢复记录后才会启用禁睡。 |
+| 电量不足 | 默认低于 **20%** 时恢复睡眠。关闭低电量保护后，仍保留 **5%** 的下限。 |
+| 合盖后无法确认内屏休眠 | 发出熄屏请求 4 秒后，若仍合盖且内屏处于唤醒状态，应用请求恢复睡眠。 |
+| 应用退出、崩溃或失联 | 独立守护进程监听退出和连接。连续超过 45 秒未收到心跳时，在下一次检查中恢复策略。 |
+| 守护进程异常重启 | 一次性启动许可已消耗，重新启动后只执行恢复和清理。恢复失败会保留记录，交由 launchd 重试。 |
+
+[守护进程](Sources/Guard.swift) 在启用和恢复时均要求 `pmset` 与 IOKit 连续三次确认状态。恢复系统策略后，实际入睡时机由 macOS 决定。全局禁睡开关无法区分其他程序在同一期间写入的相同值。`pmset disablesleep` 是未公开参数，升级系统后建议重新验证。
+
+### 实测结果
+
+接电和电池两轮合盖测试中，内屏均进入休眠，后台心跳连续，iPhone 可通过 SMB 打开文件，开盖后自动亮屏。强杀应用、强杀守护进程、正常退出和整机正常重启后均确认系统允许休眠。
+
+接电且 SMB 活跃时，强杀应用后曾出现 56 秒 DarkWake，期间后台心跳仍在继续。低电量阈值使用模拟输入验证，尚未实测突然断电或长期满载运行。
+
+[真机测试与资源占用](Phase4/Report.md) · [重启检查](Phase4/Restart.txt) · [原型验证](Phase2.md)
 
 ## 恢复与卸载
 
-优先切到正常模式。如果状态异常，打开「设置 → 紧急恢复正常睡眠」，按提示授权。该功能会停止本应用守护进程，仅在存在原值记录时回写 0。检查命令为 `pmset -g`，关注 SleepDisabled。若本来就有其他软件禁睡，应用会拒绝接管。
+先切回「正常合盖休眠」。如状态异常，打开「设置 → 紧急恢复正常睡眠」，按提示授权。该操作会停止守护进程，仅在存在 LidFlow 原值记录时回写 `0`。
 
-如果界面不可用，先退出 LidFlow。仅当确认原值为 0 且禁睡由本次 LidFlow 会话造成时，在终端执行以下应急操作。不要对其他软件设置的禁睡执行此命令。
+<details>
+<summary>界面无法使用时的手动恢复</summary>
+
+先退出 LidFlow，运行 `pmset -g` 查看 `SleepDisabled`。**仅当确认原值为 0，且本次禁睡由 LidFlow 开启时**，才执行以下命令。若禁睡来自其他工具，请在对应工具中处理。
 
 ```sh
 sudo /usr/bin/pmset -a disablesleep 0
 /usr/bin/pmset -g
 ```
+</details>
 
-卸载前关闭「登录时自动启动」，切回正常模式并退出。检查 `launchctl print system/local.lidflow.guard` 应显示找不到服务。若仍有会话残留，重新打开应用执行紧急恢复后再退出。将应用移入废纸篓。可选执行 `defaults delete local.lidflow.app` 清除本机偏好。源代码和实验记录可单独删除。
+卸载时，关闭「登录时自动启动」，切回正常模式并退出。用 `launchctl print system/local.lidflow.guard` 确认服务已不存在。如有残留，重新打开应用执行紧急恢复并退出。将应用移入废纸篓。若要清除偏好，运行 `defaults delete local.lidflow.app`。
 
-## 架构与安全边界
+## 从源码构建
 
-- Sources/LidFlow.swift 管理菜单与设置。Model.swift 监听 IOKit、供电与屏幕事件，合盖后复查内屏再执行 displaysleepnow，4 秒后未确认内屏睡眠则请求恢复。无亮度改写或黑窗。
-- Sources/Core.swift 提供策略、传感器和本机连接。Sources/Authorization.swift 通过 macOS 管理员授权安装单次会话服务，复制后核对构建时嵌入的 SHA-256。无 sudoers 修改、无需关闭 SIP。服务端校验连接者的 UID 和 PID，客户端只连接 root 对端。守护进程只接受模式与保护位，不接受外部命令或可执行文件路径。
-- Sources/Guard.swift 在 /private/var/db/local.lidflow.guard 中保存受保护的 original-0 记录，先验证原值再落盘，确认后才改全局策略。启用和恢复均要求 pmset 与 IOKit 连续三次确认。在仍合盖且单内屏时，恢复后再请求 sleepnow。实际入睡时机取决于 macOS。
-- launchd 使用 /Library/LaunchDaemons/local.lidflow.guard.plist。守护进程监视退出、连接和电源事件。应用每 15 秒发一次状态，守护进程每 10 秒复核，失联超过 45 秒后在下一次检查恢复。进程退出通常会立即触发。会话许可在首次启动时消耗，异常重拉只恢复，不重新禁睡。回写失败时保留标记并以非零状态退出供 launchd 重试。退出后正常清除服务及文件。
-- 系统全局禁睡没有多方所有权仲裁。无法辨认在本工具启用期间另一个工具写入相同值的情形。pmset disablesleep 未载入本机手册，AppleSmartBattery 属性和显示器识别也有版本兼容风险。系统更新后需重新确认。第四阶段结果见[真机报告](Phase4/Report.md)。
-
-## 构建与检查
-
-使用 Xcode 27.3、Swift 6.4.4，在源码目录运行。无需下载依赖。构建前退出旧版，默认目标为上级目录的 LidFlow.app。
+在安装了 Xcode 的 Apple Silicon Mac 上退出旧版，然后在仓库根目录运行以下命令。无需下载第三方依赖，应用生成在仓库的上一级目录。
 
 ```sh
 ./build.sh
+codesign --verify --deep --strict ../LidFlow.app
 swiftc Sources/Core.swift Tests/PolicyTests.swift -o "$TMPDIR/lidflow-policy"
 "$TMPDIR/lidflow-policy"
-codesign --verify --deep --strict ../LidFlow.app
 ```
 
-## 第三阶段验证范围
-
-- 252 组策略检查通过。实际打开菜单与设置窗口，验证保护开关默认值、接电选项跨启动持久化和菜单退出。已恢复仅接电选项。常驻空闲时单次 ps 抽样 0.0% CPU，不代表长期功耗。
-- 首版真机测试发现快速回读旧值时可能提前清理，已手动恢复原值并修改。修订版真机授权后，在开盖接电下执行 0 → 1 → 0 → 1，强杀应用，2 秒后测得 0，服务与记录均已清理。之后补充图标、菜单状态显示与正常退出等待逻辑，完成最终构建、签名检查及无权限界面复测。最终包未再执行带权限全流程。
-- App 本体未验证合盖、低电量、真实重启、守护进程强杀、登录项开机启动、授权状态下的正常退出、紧急按钮及长期负载。此前的原型测试见 [Phase2.md](Phase2.md)。原型脚本不属于应用运行依赖，请勿与应用并行运行。Tests/Preview.swift 为开发时渲染菜单使用，深色预览中的启用状态为模拟。
-
-第四阶段实际结果请见 [真机报告](Phase4/Report.md) 和 [重启后记录](Phase4/Restart.txt)，以上第三阶段记录保留作版本历史。
+构建环境为 Xcode 27.3、Swift 6.4.4。[策略测试](Tests/PolicyTests.swift) 覆盖 252 组输入。根目录的原型脚本仅供实验，请勿与应用并行运行。

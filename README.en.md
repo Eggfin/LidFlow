@@ -1,0 +1,100 @@
+<p align="center">
+  <img src="Docs/LidFlow.png" width="108" alt="LidFlow">
+</p>
+<h1 align="center">LidFlow</h1>
+<p align="center"><strong>Close your MacBook. Let the display sleep while your tasks keep running.</strong></p>
+<p align="center">Native macOS menu bar app · Apple silicon · No external display required</p>
+<p align="center">
+  <a href="README.md">简体中文</a> · <strong>English</strong>
+</p>
+<p align="center">
+  <a href="https://github.com/Eggfin/LidFlow/releases/download/v0.3.0/LidFlow-0.3.0-arm64.zip"><strong>Download v0.3.0 (ARM64)</strong></a>　·　
+  <a href="https://github.com/Eggfin/LidFlow/releases/tag/v0.3.0">Release notes</a>　·　
+  <a href="Phase4/Report.md">Hardware tests</a>
+</p>
+
+Keep a download going, leave a script running in Terminal, or open a file on your Mac from an iPhone over SMB. Choose background mode from the menu bar and wait for the ready status before closing the lid. When you're done, select normal sleep to restore the macOS power policy.
+
+| Normal sleep · Light | Background mode · Dark preview |
+| :---: | :---: |
+| <img src="Docs/LidFlow-Light.png" width="328" alt="Normal sleep with AC-only mode and battery protection enabled"> | <img src="Docs/LidFlow-Dark.png" width="328" alt="Background mode with the moon icon indicating sleep prevention"> |
+
+## Features
+
+- **Display sleep on lid close.** LidFlow listens for lid events through IOKit and asks macOS to put the display to sleep. macOS wakes the display when you reopen the lid. Brightness stays untouched, with no black overlay.
+- **Power-aware switching.** By default, unplugging restores normal sleep. Turn off **仅接入电源时生效** (AC power only) to run on battery.
+- **Normal sleep on every launch.** You can start LidFlow at login. It remembers your protection settings and waits for you to enable background mode each session.
+- **Local operation.** Built with SwiftUI and AppKit, LidFlow lives in the menu bar without a Dock icon. The app and its helper communicate locally. No network requests, telemetry, or ads.
+
+## Download and install
+
+For **Apple silicon MacBooks** using only the built-in display. The deployment target is macOS 13 or later. Hardware testing was on macOS 27.3. The app interface is currently in Simplified Chinese.
+
+1. [Download LidFlow-0.3.0-arm64.zip](https://github.com/Eggfin/LidFlow/releases/download/v0.3.0/LidFlow-0.3.0-arm64.zip), unzip it, and drag `LidFlow.app` into **Applications**.
+2. Open LidFlow and click the laptop icon in the menu bar. To start at login, enable **登录时自动启动** after moving the app to Applications.
+3. Connect power and select **合盖熄屏并继续运行** (background mode). The first activation per session requires administrator approval. **Wait for the moon icon and 后台运行已就绪 (ready) before closing the lid.**
+
+The release uses an ad hoc signature and has not been notarized by Apple. macOS may block the first launch. You can also [build from source](#build-from-source). LidFlow requires neither disabling SIP nor setting up passwordless sudo.
+
+<details>
+<summary>Verify the SHA-256 checksum</summary>
+
+Save [SHA256SUMS.txt](https://github.com/Eggfin/LidFlow/releases/download/v0.3.0/SHA256SUMS.txt) next to the ZIP. Run this command in that directory and look for `OK` next to the file name before extracting it.
+
+```sh
+shasum -a 256 -c SHA256SUMS.txt
+```
+</details>
+
+## Safety and recovery
+
+> [!WARNING]
+> Background mode also prevents automatic system sleep while the lid is open. Keep your Mac ventilated and switch back to normal sleep before putting it in a bag. Avoid running other tools that change the global sleep policy at the same time.
+
+| Situation | What LidFlow does |
+| --- | --- |
+| Another tool has already disabled sleep | Leaves the existing setting alone. LidFlow only enables background mode after verifying and recording an original value of `0`. |
+| Low battery | Restores sleep below **20%** by default. A **5%** cutoff still applies if you turn off **低电量保护** (low battery protection). |
+| The display stays awake | Four seconds after requesting display sleep, the app requests recovery if the lid is still closed and the screen remains awake. |
+| The app quits, crashes, or stops responding | An independent helper watches the process and connection. If the heartbeat stops for over 45 seconds, the helper restores the policy at its next check. |
+| The helper restarts unexpectedly | The initial authorization is single-use. On restart the helper only restores and cleans up. If recovery fails, the record stays in place for launchd to retry. |
+
+The [helper](Sources/Guard.swift) requires three consecutive matching readings from `pmset` and IOKit when changing or restoring the policy. macOS decides when to enter sleep. The global switch cannot distinguish simultaneous writes of the same value by different tools. LidFlow relies on the undocumented `pmset disablesleep` option. Retest after macOS updates.
+
+### Hardware tests
+
+On both AC and battery power, the built-in display slept, background heartbeats continued, an iPhone opened files over SMB, and the display woke automatically on lid open. Sleep was allowed again after force-killing the app or helper, quitting normally, and performing a normal system restart.
+
+With AC power and an active SMB connection, killing the app led to 56 seconds of DarkWake with continued heartbeats. Low battery tests used simulated readings. Sudden power loss and sustained heavy workloads remain untested.
+
+[Hardware tests and resource usage](Phase4/Report.md) · [Restart check](Phase4/Restart.txt) · [Prototype tests](Phase2.md) · Reports in Chinese
+
+## Restore sleep and uninstall
+
+Select **正常合盖休眠** (normal sleep). If the status looks wrong, open **设置 → 紧急恢复正常睡眠** (Settings → Emergency recovery) and approve the prompt. This stops the helper and writes `0` only if LidFlow has a record of the original setting.
+
+<details>
+<summary>Manual recovery if the interface is unavailable</summary>
+
+Quit LidFlow and run `pmset -g` to inspect `SleepDisabled`. Run the commands below **only if you know the original value was 0 and LidFlow disabled sleep in this session**. If another app changed the setting, restore it through that app.
+
+```sh
+sudo /usr/bin/pmset -a disablesleep 0
+/usr/bin/pmset -g
+```
+</details>
+
+To uninstall, disable **登录时自动启动** (launch at login), select normal sleep, and quit. Run `launchctl print system/local.lidflow.guard` and confirm the service cannot be found. If it remains, reopen LidFlow, use emergency recovery, and quit again. Move the app to Trash. Optionally run `defaults delete local.lidflow.app` to remove preferences.
+
+## Build from source
+
+On an Apple silicon Mac with Xcode installed, quit any running copy and run the following commands from the repository root. The build needs no third-party dependencies and writes the app to the parent directory.
+
+```sh
+./build.sh
+codesign --verify --deep --strict ../LidFlow.app
+swiftc Sources/Core.swift Tests/PolicyTests.swift -o "$TMPDIR/lidflow-policy"
+"$TMPDIR/lidflow-policy"
+```
+
+Tested with Xcode 27.3 and Swift 6.4.4. The [policy tests](Tests/PolicyTests.swift) cover 252 input combinations. The prototype scripts in the repository root are for experiments only. Avoid running them alongside the app.
