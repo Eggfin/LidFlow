@@ -1,11 +1,19 @@
 import Foundation
 import IOKit
 import IOKit.ps
+import Security
 
 enum Policy {
-  static func target(enabled: Bool, acOnly: Bool, protect: Bool, ac: Bool?, percent: Int?) -> Bool {
-    guard enabled, let ac, let percent, (0...100).contains(percent) else { return false }
-    return (!acOnly || ac) && percent >= (protect ? 20 : 5)
+  static func target(
+    enabled: Bool, acOnly: Bool, protect: Bool, ac: Bool?, percent: Int?, threshold: Int = 20
+  ) -> Bool {
+    guard enabled, let percent, (0...100).contains(percent) else { return false }
+    return (!acOnly || ac == true) && percent > (protect ? min(95, max(5, threshold)) : 5)
+  }
+  // One atomic byte: 0 = normal, 5...95 = cutoff, high bit = AC only.
+  static func request(enabled: Bool, acOnly: Bool, protect: Bool, threshold: Int) -> UInt8 {
+    guard enabled else { return 0 }
+    return UInt8(protect ? min(95, max(5, threshold)) : 5) | (acOnly ? 128 : 0)
   }
   static func action(owned: Bool, disabled: Bool?, wanted: Bool) -> Action {
     if owned && !wanted { return .restore }
@@ -65,6 +73,34 @@ final class Events {
 }
 
 enum Link {
+  // Bind the privileged connection to the approved build, not just a process name.
+  static func identity(_ socket: Int32? = nil) -> String? {
+    var code: SecCode?
+    if let socket {
+      var token = audit_token_t()
+      var size = socklen_t(MemoryLayout.size(ofValue: token))
+      guard getsockopt(socket, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &size) == 0,
+        Int(size) == MemoryLayout.size(ofValue: token)
+      else { return nil }
+      let attributes =
+        [kSecGuestAttributeAudit: Data(bytes: &token, count: Int(size))] as CFDictionary
+      guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess else {
+        return nil
+      }
+    } else {
+      guard SecCodeCopySelf([], &code) == errSecSuccess else { return nil }
+    }
+    var info: CFDictionary?
+    var disk: SecStaticCode?
+    guard let code, SecCodeCheckValidity(code, [], nil) == errSecSuccess,
+      SecCodeCopyStaticCode(code, [], &disk) == errSecSuccess, let disk,
+      SecCodeCopySigningInformation(disk, [], &info) == errSecSuccess,
+      let dict = info as? [String: Any],
+      dict[kSecCodeInfoIdentifier as String] as? String == "local.lidflow.app",
+      let hash = dict[kSecCodeInfoUnique as String] as? Data, hash.count == 20
+    else { return nil }
+    return hash.map { String(format: "%02x", $0) }.joined()
+  }
   static let label = "local.lidflow.guard"
   static let dir = "/private/var/db/" + label
   static let plist = "/Library/LaunchDaemons/" + label + ".plist"

@@ -52,7 +52,9 @@ struct Panel: View {
       Divider()
       VStack(spacing: 11) {
         setting("仅接入电源时生效", "powerplug", $model.acOnly)
-        setting("低电量保护", "battery.25percent", $model.protect, model.protect ? "20%" : "5% 兜底")
+        setting(
+          "低电量保护", "battery.25percent", $model.protect,
+          model.protect ? "\(model.threshold)%" : "5% 兜底")
         setting(
           "登录时自动启动", "arrow.clockwise.circle", Binding(get: { model.login }, set: model.autostart))
       }.padding(.horizontal, 7).padding(.vertical, 13)
@@ -113,25 +115,39 @@ struct Preferences: View {
       Section("合盖与供电") {
         Toggle("仅接入电源时生效", isOn: $model.acOnly)
         Toggle("低电量保护", isOn: $model.protect)
-        Text(model.protect ? "电量低于 20% 时恢复系统休眠。" : "保护已关闭。电量低于 5% 时仍会恢复休眠。").font(.callout)
+        if model.protect {
+          HStack {
+            Text("保护电量")
+            Slider(
+              value: Binding(
+                get: { Double(model.threshold) }, set: { model.threshold = Int($0.rounded()) }),
+              in: 5...95, step: 1
+            )
+            .accessibilityLabel("保护电量")
+            Text("\(model.threshold)%").monospacedDigit().frame(width: 42)
+            Stepper("保护电量", value: $model.threshold, in: 5...95).labelsHidden()
+          }
+        }
+        Text(model.protect ? "电量达到或低于 \(model.threshold)% 时恢复系统休眠。" : "保护已关闭。电量达到或低于 5% 时仍会恢复休眠。")
+          .font(.callout)
           .foregroundStyle(.secondary)
       }
       Section("启动") {
         Toggle("登录时自动启动", isOn: Binding(get: { model.login }, set: model.autostart))
-        Text("每次启动均使用正常模式。首次启用后台运行时需要管理员授权，本次打开期间可重复切换。").foregroundStyle(.secondary)
+        Text("每次启动均使用正常模式。首次安装保护服务需授权，同一版本可重复使用。").foregroundStyle(.secondary)
       }
       Section("安全恢复") {
         LabeledContent("当前状态", value: model.title)
         Text("后台模式也会阻止开盖时的系统自动睡眠。请保持通风，收进包前切回正常模式。").foregroundStyle(.secondary)
-        Button("紧急恢复正常睡眠…") { confirm = true }.disabled(model.busy)
+        Button("恢复睡眠并卸载保护服务…") { confirm = true }.disabled(model.busy)
         if !model.note.isEmpty { Text(model.note).foregroundStyle(.secondary) }
       }
-    }.formStyle(.grouped).frame(width: 450, height: 480)
-      .alert("结束后台运行并清理守护进程？", isPresented: $confirm) {
+    }.formStyle(.grouped).frame(width: 450, height: 535)
+      .alert("结束后台运行并卸载保护服务？", isPresented: $confirm) {
         Button("取消", role: .cancel) {}
         Button("恢复正常睡眠", role: .destructive) { model.emergency() }
       } message: {
-        Text("仅恢复 LidFlow 记录的修改。此操作需要管理员权限。")
+        Text("仅恢复 LidFlow 记录的修改。卸载和下次安装均需管理员授权。")
       }
   }
 }

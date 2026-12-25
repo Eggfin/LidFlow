@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 @main final class Guard {
   let fm = FileManager.default
@@ -9,50 +10,78 @@ import Foundation
   var reader: DispatchSourceRead?
   var watch: DispatchSourceProcess?
   lazy var events = Events { self.evaluate() }
+  var listenerSource: DispatchSourceRead?
+  var generation = 0
+  let log = Logger(subsystem: "local.lidflow.guard", category: "session")
   static func main() {
     guard geteuid() == 0, CommandLine.arguments.count == 3,
       CommandLine.arguments[0] == Link.dir + "/guard",
       let uid = uid_t(CommandLine.arguments[1]), uid > 0,
-      let pid = pid_t(CommandLine.arguments[2]), pid > 1
+      CommandLine.arguments[2].count == 40
     else { exit(2) }
-    Guard().run(uid, pid)
+    Guard().run(uid, CommandLine.arguments[2])
   }
-  func run(_ uid: uid_t, _ pid: pid_t) -> Never {
-    // A one-use ticket in /var/run cannot authorize a later boot or a relaunch.
-    guard unlink("/private/var/run/local.lidflow.ticket") == 0, !owned else { finish() }
+  func run(_ uid: uid_t, _ identity: String) -> Never {
+    // Never resume a previous power policy after a crash or reboot.
+    restore()
+    unlink(Link.path)
     let listener = Link.socketFD(server: true)
-    guard listener >= 0, listen(listener, 1) == 0, chown(Link.path, uid, 0) == 0,
-      chmod(Link.path, 0o600) == 0
-    else { finish() }
-    var item = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
-    guard poll(&item, 1, 20000) > 0 else { finish() }
-    fd = accept(listener, nil, nil)
-    close(listener)
-    guard fd >= 0, let peer = Link.peer(fd), peer.0 == uid, peer.1 == pid else { finish() }
-    _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+    guard listener >= 0, listen(listener, 4) == 0, chown(Link.path, uid, 0) == 0,
+      chmod(Link.path, 0o600) == 0, fcntl(listener, F_SETFL, O_NONBLOCK) == 0, events.start()
+    else { exit(1) }
     signal(SIGPIPE, SIG_IGN)
+    let incoming = DispatchSource.makeReadSource(fileDescriptor: listener, queue: .main)
+    incoming.setEventHandler {
+      let client = accept(listener, nil, nil)
+      guard client >= 0 else { return }
+      guard self.fd < 0, let peer = Link.peer(client), peer.0 == uid, peer.1 > 1,
+        Link.identity(client) == identity
+      else {
+        self.log.error("Rejected client")
+        close(client)
+        return
+      }
+      self.attach(client, peer.1)
+    }
+    listenerSource = incoming
+    incoming.resume()
+    RunLoop.main.run()
+    exit(1)
+  }
+  var watchdog: Timer?
+  func attach(_ client: Int32, _ pid: pid_t) {
+    generation += 1
+    let session = generation
+    fd = client
+    _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+    lastPing = ProcessInfo.processInfo.systemUptime
     let process = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
-    process.setEventHandler { self.finish() }
+    process.setEventHandler { if self.generation == session { self.finish("client exit") } }
     watch = process
     process.resume()
-    let read = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
+    let read = DispatchSource.makeReadSource(fileDescriptor: client, queue: .main)
     read.setEventHandler {
+      guard self.generation == session else { return }
       var byte: UInt8 = 0
-      guard Darwin.read(self.fd, &byte, 1) == 1, byte <= 7 else { self.finish() }
+      guard Darwin.read(client, &byte, 1) == 1, byte == 0 || (5...95).contains(byte & 127) else {
+        self.finish("connection closed")
+        return
+      }
       self.lastPing = ProcessInfo.processInfo.systemUptime
       self.flags = byte
       self.evaluate(reply: true)
     }
+    read.setCancelHandler { close(client) }
     reader = read
-    guard events.start() else { finish() }
-    lastPing = ProcessInfo.processInfo.systemUptime
     read.resume()
-    Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
-      if ProcessInfo.processInfo.systemUptime - self.lastPing > 45 { self.finish() }
+    watchdog = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
+      guard self.generation == session else { return }
+      if ProcessInfo.processInfo.systemUptime - self.lastPing > 45 {
+        self.finish("heartbeat timeout")
+        return
+      }
       self.evaluate()
     }
-    RunLoop.main.run()
-    finish()
   }
   @discardableResult func command(_ args: [String], _ path: String = "/usr/bin/pmset") -> String? {
     let task = Process()
@@ -98,29 +127,27 @@ import Foundation
     }
     if unlink(Link.marker) != 0 { exit(1) }
   }
-  func finish() -> Never {
+  func finish(_ reason: String) {
+    log.notice("Restoring session: \(reason, privacy: .public)")
+    generation += 1
+    flags = 0
+    previous = 255
+    fd = -1
+    watchdog?.invalidate()
+    watchdog = nil
+    watch?.cancel()
+    watch = nil
+    reader?.cancel()
+    reader = nil
     restore()
-    if fd >= 0 { close(fd) }
-    unlink(Link.path)
-    unlink("/private/var/run/local.lidflow.ticket")
-    if unlink(Link.plist) != 0 && errno != ENOENT { exit(1) }
-    unlink(Link.dir + "/guard")
-    rmdir(Link.dir)
-    let task = Process()
-    task.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-    task.arguments = ["bootout", "system/" + Link.label]
-    do {
-      try task.run()
-      task.waitUntilExit()
-    } catch { exit(0) }
-    exit(0)
   }
   var previous: UInt8 = 255
   func evaluate(reply: Bool = false) {
+    guard fd >= 0 else { return }
     let p = Power()
     let wanted = Policy.target(
-      enabled: flags & 1 != 0, acOnly: flags & 2 != 0, protect: flags & 4 != 0, ac: p.ac,
-      percent: p.percent)
+      enabled: flags != 0, acOnly: flags & 128 != 0, protect: true, ac: p.ac,
+      percent: p.percent, threshold: Int(flags & 127))
     let action = Policy.action(owned: owned, disabled: p.disabled, wanted: wanted)
     var status: UInt8 = 0
     switch action {
@@ -129,24 +156,42 @@ import Foundation
         status = 2
         break
       }
-      guard confirmed(false), Power().lid == false else { finish() }
+      guard confirmed(false), Power().lid == false else {
+        finish("policy verification failed")
+        return
+      }
       let file = open(Link.marker, O_CREAT | O_EXCL | O_WRONLY, 0o600)
-      guard file >= 0 else { finish() }
+      guard file >= 0 else {
+        finish("policy verification failed")
+        return
+      }
       let ok = fsync(file) == 0
       close(file)
       sync()
       guard ok, Power().disabled == false, Power().lid == false,
         command(["-a", "disablesleep", "1"]) != nil, confirmed(true)
-      else { finish() }
+      else {
+        finish("policy verification failed")
+        return
+      }
       status = 1
-    case .stop: finish()
+    case .stop:
+      finish("policy verification failed")
+      return
     case .conflict: status = 3
     case .restore: restore()
     case .keep: status = owned ? 1 : 0
     }
     if reply || status != previous {
+      if previous != status {
+        log.notice(
+          "Guard status \(status, privacy: .public), flags \(self.flags, privacy: .public)")
+      }
       previous = status
-      if !Link.send(fd, status) { finish() }
+      if !Link.send(fd, status) {
+        finish("policy verification failed")
+        return
+      }
     }
   }
 }

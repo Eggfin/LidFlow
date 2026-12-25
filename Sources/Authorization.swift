@@ -9,7 +9,7 @@ enum Authorization {
     p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
     p.arguments = [
       "-e",
-      "on run argv\n do shell script (item 1 of argv) with administrator privileges with prompt \"LidFlow 需要管理员权限来管理合盖睡眠并保护原有电源设置。\"\nend run",
+      "on run argv\n do shell script (item 1 of argv) with administrator privileges with prompt \"LidFlow 需要授权安装或移除独立睡眠保护服务。\"\nend run",
       command,
     ]
     do {
@@ -19,13 +19,15 @@ enum Authorization {
     } catch { return false }
   }
   static func install() -> Bool {
-    guard let path = Bundle.main.url(forResource: "LidFlowGuard", withExtension: nil)?.path else {
+    guard let identity = Link.identity(),
+      let path = Bundle.main.url(forResource: "LidFlowGuard", withExtension: nil)?.path
+    else {
       return false
     }
     let job: [String: Any] = [
       "Label": Link.label,
-      "ProgramArguments": [Link.dir + "/guard", String(getuid()), String(getpid())],
-      "RunAtLoad": true, "KeepAlive": ["SuccessfulExit": false], "ThrottleInterval": 3,
+      "ProgramArguments": [Link.dir + "/guard", String(getuid()), identity],
+      "RunAtLoad": true, "KeepAlive": true, "ThrottleInterval": 3,
     ]
     guard
       let data = try? PropertyListSerialization.data(
@@ -38,17 +40,15 @@ enum Authorization {
       umask 022
       d=\(Link.dir)
       f=\(Link.plist)
-      ticket=/private/var/run/local.lidflow.ticket
       test ! -e "$f" && test ! -e "$d" || exit 1
       if launchctl print system/\(Link.label) >/dev/null 2>&1; then exit 2; fi
       mkdir -m 755 "$d"
-      trap 'rm -f "$d/guard" "$d/job" "$ticket" "$f"; rmdir "$d"' EXIT
+      trap 'rm -f "$d/guard" "$d/job" "$f"; rmdir "$d"' EXIT
       cat \(quote(path)) > "$d/guard"
       test "$(shasum -a 256 "$d/guard" | cut -d' ' -f1)" = \(guardDigest)
       chmod 755 "$d/guard"
       echo '\(data.base64EncodedString())' | base64 -D > "$d/job"
       plutil -lint "$d/job" >/dev/null
-      touch "$ticket"
       mv "$d/job" "$f"
       trap - EXIT
       launchctl bootstrap system "$f"
