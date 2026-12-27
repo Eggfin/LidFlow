@@ -68,6 +68,7 @@ import os
         return
       }
       self.lastPing = ProcessInfo.processInfo.systemUptime
+      if byte == 0 { self.budget = Policy.RepairBudget() }
       self.flags = byte
       self.evaluate(reply: true)
     }
@@ -100,9 +101,9 @@ import os
     guard task.terminationStatus == 0 else { return nil }
     return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
   }
-  func confirmed(_ value: Bool) -> Bool {
+  func confirmed(_ value: Bool, attempts: Int = 22) -> Bool {
     var hits = 0
-    for _ in 0..<22 {
+    for _ in 0..<attempts {
       usleep(120000)
       let settings = command(["-g"]) ?? ""
       let matches = settings.split(separator: "\n").contains {
@@ -130,6 +131,7 @@ import os
   func finish(_ reason: String) {
     log.notice("Restoring session: \(reason, privacy: .public)")
     generation += 1
+    budget = Policy.RepairBudget()
     flags = 0
     previous = 255
     fd = -1
@@ -141,13 +143,59 @@ import os
     reader = nil
     restore()
   }
+  var budget = Policy.RepairBudget()
   var previous: UInt8 = 255
+  func requested(_ p: Power) -> Bool {
+    Policy.target(
+      enabled: flags != 0, acOnly: flags & 128 != 0, protect: true, ac: p.ac, percent: p.percent,
+      threshold: Int(flags & 127))
+  }
+  func halt(_ reason: String, status: UInt8 = 5) {
+    _ = Link.send(fd, status)
+    finish(reason)
+  }
+  func repairReset() -> Bool {
+    // Confirm independently. Never overwrite a conflicting "on" value or repeatedly fight an external writer.
+    if confirmed(true, attempts: 4) { return true }
+    guard confirmed(false, attempts: 6) else {
+      if confirmed(true, attempts: 4) { return true }
+      halt("inconsistent power readings")
+      return false
+    }
+    let now = Power()
+    guard requested(now) else {
+      restore()
+      return false
+    }
+    // Check for queued stop/exit while synchronous verification ran.
+    var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+    if poll(&event, 1, 0) != 0 { return false }
+    guard
+      budget.consider(
+        owned: owned, confirmedOff: now.disabled == false, lidOpen: now.lid == false,
+        wanted: requested(now), live: ProcessInfo.processInfo.systemUptime - lastPing <= 45)
+    else {
+      halt("sleep policy reset; repair blocked or already used", status: 4)
+      return false
+    }
+    guard command(["-a", "disablesleep", "1"]) != nil, confirmed(true) else {
+      halt("unable to confirm repair")
+      return false
+    }
+    log.notice("Confirmed external sleep policy reset; restored active session once")
+    return true
+  }
   func evaluate(reply: Bool = false) {
     guard fd >= 0 else { return }
-    let p = Power()
-    let wanted = Policy.target(
-      enabled: flags != 0, acOnly: flags & 128 != 0, protect: true, ac: p.ac,
-      percent: p.percent, threshold: Int(flags & 127))
+    var p = Power()
+    if p.disabled == nil {
+      for _ in 0..<3 {
+        usleep(100000)
+        p = Power()
+        if p.disabled != nil { break }
+      }
+    }
+    let wanted = requested(p)
     let action = Policy.action(owned: owned, disabled: p.disabled, wanted: wanted)
     var status: UInt8 = 0
     switch action {
@@ -157,12 +205,12 @@ import os
         break
       }
       guard confirmed(false), Power().lid == false else {
-        finish("policy verification failed")
+        halt("initial state unavailable")
         return
       }
       let file = open(Link.marker, O_CREAT | O_EXCL | O_WRONLY, 0o600)
       guard file >= 0 else {
-        finish("policy verification failed")
+        halt("failed to create recovery record")
         return
       }
       let ok = fsync(file) == 0
@@ -171,12 +219,15 @@ import os
       guard ok, Power().disabled == false, Power().lid == false,
         command(["-a", "disablesleep", "1"]) != nil, confirmed(true)
       else {
-        finish("policy verification failed")
+        halt("enable verification failed")
         return
       }
       status = 1
+    case .recheck:
+      if repairReset() { status = 1 }
+      if fd < 0 { return }
     case .stop:
-      finish("policy verification failed")
+      halt("power state unavailable")
       return
     case .conflict: status = 3
     case .restore: restore()
@@ -189,7 +240,7 @@ import os
       }
       previous = status
       if !Link.send(fd, status) {
-        finish("policy verification failed")
+        finish("socket response failed")
         return
       }
     }

@@ -166,8 +166,13 @@ final class Model: NSObject, ObservableObject, NSApplicationDelegate {
     source.setEventHandler {
       guard self.fd == socket else { return }
       var byte: UInt8 = 0
-      guard Darwin.read(socket, &byte, 1) == 1, byte <= 3 else {
+      guard Darwin.read(socket, &byte, 1) == 1, byte <= 5 else {
         self.lost()
+        return
+      }
+      if byte == 4 || byte == 5 {
+        self.disconnect()
+        self.note = byte == 4 ? "禁睡设置再次被修改或无法安全恢复。请检查其他电源工具，再手动启用。" : "未能确认系统睡眠策略，已停止后台模式。请检查电源设置。"
         return
       }
       self.lastAck = ProcessInfo.processInfo.systemUptime

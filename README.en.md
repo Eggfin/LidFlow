@@ -8,8 +8,8 @@
   <a href="README.md">简体中文</a> · <strong>English</strong>
 </p>
 <p align="center">
-  <a href="https://github.com/Eggfin/LidFlow/releases/download/v0.4.0/LidFlow-0.4.0-arm64.zip"><strong>Download v0.4.0 (ARM64)</strong></a>　·　
-  <a href="https://github.com/Eggfin/LidFlow/releases/tag/v0.4.0">Release notes</a>　·　
+  <a href="https://github.com/Eggfin/LidFlow/releases/download/v0.4.1/LidFlow-0.4.1-arm64.zip"><strong>Download v0.4.1 (ARM64)</strong></a>　·　
+  <a href="https://github.com/Eggfin/LidFlow/releases/tag/v0.4.1">Release notes</a>　·　
   <a href="#hardware-tests">Hardware tests</a>
 </p>
 
@@ -20,7 +20,7 @@ Keep a download going, leave a script running in Terminal, or open a file on you
 | <img src="Docs/LidFlow-Light.png" width="328" alt="Normal sleep with AC-only mode and battery protection enabled"> | <img src="Docs/LidFlow-Dark.png" width="328" alt="Background mode with the moon icon indicating sleep prevention"> |
 
 > [!IMPORTANT]
-> **v0.4.0** adds a battery cutoff you can set and improves reliability when unplugging. The first activation installs a persistent helper. The same user can reopen the same build without another password prompt.
+> **v0.4.1** rechecks unexpected changes to the sleep policy before leaving background mode. If the lid is open and safety checks pass, LidFlow can reapply the setting once per activation.
 
 ## Features
 
@@ -33,9 +33,11 @@ Keep a download going, leave a script running in Terminal, or open a file on you
 ## Download and install
 
 For **Apple silicon MacBooks** using only the built-in display. The deployment target is macOS 13 or later. Hardware testing was on macOS 27.3. The app interface is currently in Simplified Chinese.
-**Upgrading from v0.3.0?** Select normal sleep and quit before replacing the app. If the old helper remains, use **设置 → 紧急恢复正常睡眠** in v0.3.0 first. Starting with v0.4.0, [remove the helper](#restore-sleep-and-uninstall) before switching builds.
+**Upgrading from v0.4.0?** Select normal sleep, choose **设置 → 恢复睡眠并卸载保护服务** in the old app, approve the prompt, then quit. Replace the app and authorize the new helper on first use. The helper checks the exact app build.
 
-1. [Download LidFlow-0.4.0-arm64.zip](https://github.com/Eggfin/LidFlow/releases/download/v0.4.0/LidFlow-0.4.0-arm64.zip), unzip it, and drag `LidFlow.app` into **Applications**.
+**Upgrading from v0.3.0?** Select normal sleep and quit before replacing the app. If the old helper remains, use **设置 → 紧急恢复正常睡眠** in v0.3.0 first.
+
+1. [Download LidFlow-0.4.1-arm64.zip](https://github.com/Eggfin/LidFlow/releases/download/v0.4.1/LidFlow-0.4.1-arm64.zip), unzip it, and drag `LidFlow.app` into **Applications**.
 2. Open LidFlow and click the laptop icon in the menu bar. To start at login, enable **登录时自动启动** after moving the app to Applications.
 3. Connect power, select **合盖熄屏并继续运行** (background mode), and approve the helper installation. **Wait for the moon icon and 后台运行已就绪 (ready) before closing the lid.**
 
@@ -44,7 +46,7 @@ The release uses an ad hoc signature and has not been notarized by Apple. macOS 
 <details>
 <summary>Verify the SHA-256 checksum</summary>
 
-Save [SHA256SUMS.txt](https://github.com/Eggfin/LidFlow/releases/download/v0.4.0/SHA256SUMS.txt) next to the ZIP. Run this command in that directory and look for `OK` next to the file name before extracting it.
+Save [SHA256SUMS.txt](https://github.com/Eggfin/LidFlow/releases/download/v0.4.1/SHA256SUMS.txt) next to the ZIP. Run this command in that directory and look for `OK` next to the file name before extracting it.
 
 ```sh
 shasum -a 256 -c SHA256SUMS.txt
@@ -59,6 +61,7 @@ shasum -a 256 -c SHA256SUMS.txt
 | Situation | What LidFlow does |
 | --- | --- |
 | Another tool has already disabled sleep | Leaves the existing setting alone. LidFlow only enables background mode after verifying and recording an original value of `0`. |
+| Sleep becomes allowed unexpectedly | The helper cross-checks IOKit and `pmset`. It retries once only with the lid open, an active session, a recovery record and sufficient power. If the conflict repeats, it stops and explains why. |
 | Low battery | Restores sleep at or below **20%** by default. Turning protection off leaves a **5%** floor. With the lid open, background mode can resume once the charge rises above the cutoff and other conditions are met. |
 | The display stays awake | Four seconds after requesting display sleep, the app requests recovery if the lid is still closed and the screen remains awake. |
 | The app quits, crashes, or stops responding | An independent helper watches the process and connection. If the heartbeat stops for over 45 seconds, the helper restores the policy at its next check. |
@@ -70,11 +73,13 @@ The [helper](Sources/Guard.swift) requires three consecutive matching readings f
 
 ### Hardware tests
 
+**v0.4.1** was tested on AC power with the lid open. After a controlled reset, the helper reapplied the policy once. Selecting normal sleep then left sleep enabled. Long closed-lid sessions, SMB and reboot recovery were not retested in this release.
+
 **v0.4.0** stayed active through two power disconnects with AC-only mode off. During about 109 seconds on battery with the lid closed, the display slept and all 54 heartbeats continued. Setting the cutoff to the current charge restored sleep. Lowering it resumed background mode. Both quitting and force-killing the app restored the sleep policy. Reopening and reactivating required no further approval.
 
-**Test limits.** The SMB, reboot, and resource results below are from v0.3.0. These have not been repeated on v0.4.0. macOS may enter DarkWake after sleep is allowed. Sustained heavy workloads, real low-battery discharge, and sudden power loss remain untested.
+**Test limits.** The SMB, reboot, and resource results below are from v0.3.0. macOS may enter DarkWake after sleep is allowed. Sustained heavy workloads, real low-battery discharge, and sudden power loss remain untested.
 
-[v0.4.0 guide](Docs/0.4.0.md) · [v0.3.0 hardware tests](Phase4/Report.md) · [v0.3.0 restart check](Phase4/Restart.txt) · [Prototype tests](Phase2.md) · Reports in Chinese
+[v0.4.1 recovery notes](Docs/0.4.1.md) · [v0.4.0 guide](Docs/0.4.0.md) · [v0.3.0 hardware tests](Phase4/Report.md) · [v0.3.0 restart check](Phase4/Restart.txt) · [Prototype tests](Phase2.md) · Reports in Chinese
 
 ## Restore sleep and uninstall
 
@@ -83,7 +88,7 @@ For everyday use, select **正常合盖休眠** (normal sleep). To remove the he
 <details>
 <summary>Manual recovery if the interface is unavailable</summary>
 
-Quit LidFlow and run `pmset -g` to inspect `SleepDisabled`. Run the commands below **only if you know the original value was 0 and LidFlow disabled sleep in this session**. If another app changed the setting, restore it through that app.
+A manual reset while background mode is active may trigger the one-time retry. Quit LidFlow and run `pmset -g` to inspect `SleepDisabled`. Run the commands below **only if you know the original value was 0 and LidFlow disabled sleep in this session**. If another app changed the setting, restore it through that app.
 
 ```sh
 sudo /usr/bin/pmset -a disablesleep 0
@@ -104,4 +109,4 @@ swiftc Sources/Core.swift Tests/PolicyTests.swift -o "$TMPDIR/lidflow-policy"
 "$TMPDIR/lidflow-policy"
 ```
 
-Tested with Xcode 27.3 and Swift 6.4.4. The [policy tests](Tests/PolicyTests.swift) cover 4,620 input combinations. The prototype scripts in the repository root are for experiments only. Avoid running them alongside the app.
+Tested with Xcode 27.3 and Swift 6.4.4. The [policy tests](Tests/PolicyTests.swift) cover 4,716 input combinations. The prototype scripts in the repository root are for experiments only. Avoid running them alongside the app.

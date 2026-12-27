@@ -18,11 +18,23 @@ enum Policy {
   static func action(owned: Bool, disabled: Bool?, wanted: Bool) -> Action {
     if owned && !wanted { return .restore }
     guard let disabled else { return .stop }
-    if owned && !disabled { return .stop }
+    if owned && !disabled { return .recheck }
     if !owned && disabled { return .conflict }
     return wanted && !owned ? .enable : .keep
   }
-  enum Action { case restore, stop, conflict, enable, keep }
+  enum Action { case restore, stop, conflict, enable, keep, recheck }
+
+  // A new explicit activation gets one repair. Heartbeats and setting changes do not replenish it.
+  struct RepairBudget {
+    private(set) var used = false
+    mutating func consider(owned: Bool, confirmedOff: Bool, lidOpen: Bool, wanted: Bool, live: Bool)
+      -> Bool
+    {
+      guard !used, owned, confirmedOff, lidOpen, wanted, live else { return false }
+      used = true
+      return true
+    }
+  }
 }
 
 struct Power {

@@ -24,7 +24,9 @@ import Foundation
           let result = Policy.action(owned: owned, disabled: bit, wanted: wanted)
           if owned && !wanted {
             precondition(result == .restore)
-          } else if bit == nil || (owned && bit == false) {
+          } else if owned && bit == false {
+            precondition(result == .recheck)
+          } else if bit == nil {
             precondition(result == .stop)
           } else if !owned && bit == true {
             precondition(result == .conflict)
@@ -54,6 +56,19 @@ import Foundation
           }
         }
       }
+    }
+    for mask in 0..<32 {
+      var budget = Policy.RepairBudget()
+      let permitted = budget.consider(
+        owned: mask & 1 != 0, confirmedOff: mask & 2 != 0, lidOpen: mask & 4 != 0,
+        wanted: mask & 8 != 0, live: mask & 16 != 0)
+      precondition(permitted == (mask == 31))
+      let next = budget.consider(
+        owned: true, confirmedOff: true, lidOpen: true, wanted: true, live: true)
+      precondition(next == !permitted)
+      precondition(
+        !budget.consider(owned: true, confirmedOff: true, lidOpen: true, wanted: true, live: true))
+      count += 3
     }
     print("Passed", count, "policy checks")
   }
